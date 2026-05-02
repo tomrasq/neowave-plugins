@@ -27,9 +27,9 @@ The plugins will be installed to $HOME/.lv2, making them available to your favor
 
 A high-performance convolution engine that lets you load Impulse Response (IR) files to simulate real spaces or cabinets.
 
-    Usage: Select a .wav file (currently the only supported format).
+**Usage**: Select a .wav file (currently the only supported format).
 
-    Controls: Includes parameters for Wet/Dry mix, Master Gain, and unique Sample Start/End sliders to trim your impulse response in real-time.  
+**Controls**: Includes parameters for Wet/Dry mix, Master Gain, and unique Sample Start/End sliders to trim your impulse response in real-time.  
 
 ### 2. Tube Sim
 
