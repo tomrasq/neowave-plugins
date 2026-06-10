@@ -1,0 +1,190 @@
+@prefix doap:  <http://usefulinc.com/ns/doap#> .
+@prefix foaf:  <http://xmlns.com/foaf/0.1/> .
+@prefix lv2:   <http://lv2plug.in/ns/lv2core#> .
+@prefix atom:  <http://lv2plug.in/ns/ext/atom#> .
+@prefix midi:  <http://lv2plug.in/ns/ext/midi#> .
+@prefix urid:  <http://lv2plug.in/ns/ext/urid#> .
+@prefix rdf:   <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs:  <http://www.w3.org/2000/01/rdf-schema#> .
+
+<https://grumpydog.dev/plugins/polysynth>
+    a lv2:InstrumentPlugin ;
+    doap:name "Grumpy Polysynth" ;
+    doap:license <http://opensource.org/licenses/isc> ;
+    doap:maintainer [
+        a foaf:Person ;
+        foaf:name "tomrasq" ;
+        foaf:homepage <https://grumpydog.dev>
+    ] ;
+
+    lv2:port [
+        a lv2:InputPort , atom:AtomPort ;
+        atom:bufferType atom:Sequence ;
+        atom:supports midi:MidiEvent ;
+        lv2:index 0 ;
+        lv2:symbol "midi_in" ;
+        lv2:name "MIDI In"
+    ] , [
+        a lv2:AudioPort , lv2:OutputPort ;
+        lv2:index 1 ;
+        lv2:symbol "out" ;
+        lv2:name "Out"
+    ] , [
+        a lv2:ControlPort , lv2:InputPort ;
+        lv2:index 2 ;
+        lv2:symbol "volume" ;
+        lv2:name "Volume" ;
+        lv2:default 0.5 ;
+        lv2:minimum 0.0 ;
+        lv2:maximum 1.0
+    ] , [
+        a lv2:ControlPort , lv2:InputPort ;
+        lv2:index 3 ;
+        lv2:symbol "lfo_speed" ;
+        lv2:name "LFO Speed (Hz)" ;
+        lv2:default 3.0 ;
+        lv2:minimum 0.1 ;
+        lv2:maximum 20.0
+    ] , [
+        a lv2:ControlPort , lv2:InputPort ;
+        lv2:index 4 ;
+        lv2:symbol "cutoff" ;
+        lv2:name "Base Cutoff" ;
+        lv2:default 0.2 ;
+        lv2:minimum 0.01 ;
+        lv2:maximum 0.5    # Lowered from 0.99 to prevent mathematical explosion
+    ] , [
+        a lv2:ControlPort , lv2:InputPort ;
+        lv2:index 5 ;
+        lv2:symbol "waveform" ;
+        lv2:name "Osc 1 Waveform" ;
+        lv2:default 3 ;
+        lv2:minimum 0 ;
+        lv2:maximum 3 ;
+        lv2:portProperty lv2:enumeration ;
+        lv2:scalePoint [ rdfs:label "None" ; rdf:value 0 ] ,
+                       [ rdfs:label "Sine" ; rdf:value 1 ] ,
+                       [ rdfs:label "Square" ; rdf:value 2 ] ,
+                       [ rdfs:label "Sawtooth" ; rdf:value 3 ]
+    ] , [
+        a lv2:ControlPort , lv2:InputPort ;
+        lv2:index 6 ;
+        lv2:symbol "lfo_amount" ;
+        lv2:name "LFO Amount" ;
+        lv2:default 0.3 ;
+        lv2:minimum 0.0 ;
+        lv2:maximum 1.0
+    ] , [
+        a lv2:ControlPort , lv2:InputPort ;
+        lv2:index 7 ;
+        lv2:symbol "waveform_osc2" ;
+        lv2:name "Osc 2 Waveform" ;
+        lv2:default 2 ;
+        lv2:minimum 0 ;
+        lv2:maximum 3 ;
+        lv2:portProperty lv2:enumeration ;
+        lv2:scalePoint [ rdfs:label "None" ; rdf:value 0 ] ,
+                       [ rdfs:label "Sine" ; rdf:value 1 ] ,
+                       [ rdfs:label "Square" ; rdf:value 2 ] ,
+                       [ rdfs:label "Sawtooth" ; rdf:value 3 ]
+    ] , [
+        a lv2:ControlPort , lv2:InputPort ;
+        lv2:index 8 ;
+        lv2:symbol "attack" ;
+        lv2:name "Attack (s)" ;
+        lv2:default 0.02 ;
+        lv2:minimum 0.001 ;
+        lv2:maximum 4.0
+    ] , [
+        a lv2:ControlPort , lv2:InputPort ;
+        lv2:index 9 ;
+        lv2:symbol "decay" ;
+        lv2:name "Decay (s)" ;
+        lv2:default 0.2 ;
+        lv2:minimum 0.01 ;
+        lv2:maximum 4.0
+    ] , [
+        a lv2:ControlPort , lv2:InputPort ;
+        lv2:index 10 ;
+        lv2:symbol "sustain" ;
+        lv2:name "Sustain Level" ;
+        lv2:default 0.7 ;
+        lv2:minimum 0.0 ;
+        lv2:maximum 1.0
+    ] , [
+        a lv2:ControlPort , lv2:InputPort ;
+        lv2:index 11 ;
+        lv2:symbol "release" ;
+        lv2:name "Release (s)" ;
+        lv2:default 0.3 ;
+        lv2:minimum 0.01 ;
+        lv2:maximum 4.0
+    ] , [
+        a lv2:ControlPort , lv2:InputPort ;
+        lv2:index 12 ;
+        lv2:symbol "osc1_level" ;
+        lv2:name "Osc 1 Level" ;
+        lv2:default 0.7 ;
+        lv2:minimum 0.0 ;
+        lv2:maximum 1.0
+    ] , [
+        a lv2:ControlPort , lv2:InputPort ;
+        lv2:index 13 ;
+        lv2:symbol "osc2_level" ;
+        lv2:name "Osc 2 Level" ;
+        lv2:default 0.5 ;
+        lv2:minimum 0.0 ;
+        lv2:maximum 1.0
+    ] , [
+        a lv2:ControlPort , lv2:InputPort ;
+        lv2:index 14 ;
+        lv2:symbol "mix_mode" ;
+        lv2:name "Osc Mix Mode" ;
+        lv2:default 0 ;
+        lv2:minimum 0 ;
+        lv2:maximum 2 ;
+        lv2:portProperty lv2:enumeration ;
+        lv2:scalePoint [ rdfs:label "Add (+)" ; rdf:value 0 ] ,
+                       [ rdfs:label "Sub (-)" ; rdf:value 1 ] ,
+                       [ rdfs:label "Ring Mod (*)" ; rdf:value 2 ]
+    ] , [
+        a lv2:ControlPort , lv2:InputPort ;
+        lv2:index 15 ;
+        lv2:symbol "resonance" ;
+        lv2:name "Filter Resonance (Q)" ;
+        lv2:default 0.3 ;
+        lv2:minimum 0.0 ;
+        lv2:maximum 0.95
+    ] , [
+        a lv2:ControlPort , lv2:InputPort ;
+        lv2:index 16 ;
+        lv2:symbol "f_attack" ;
+        lv2:name "Filter Attack (s)" ;
+        lv2:default 0.001 ;
+        lv2:minimum 0.001 ;
+        lv2:maximum 2.0
+    ] , [
+        a lv2:ControlPort , lv2:InputPort ;
+        lv2:index 17 ;
+        lv2:symbol "f_decay" ;
+        lv2:name "Filter Decay (s)" ;
+        lv2:default 0.15 ;
+        lv2:minimum 0.01 ;
+        lv2:maximum 2.0
+    ] , [
+        a lv2:ControlPort , lv2:InputPort ;
+        lv2:index 18 ;
+        lv2:symbol "f_sustain" ;
+        lv2:name "Filter Sustain Level" ;
+        lv2:default 0.2 ;
+        lv2:minimum 0.0 ;
+        lv2:maximum 1.0
+    ] , [
+        a lv2:ControlPort , lv2:InputPort ;
+        lv2:index 19 ;
+        lv2:symbol "f_env_amount" ;
+        lv2:name "Filter Env Amount" ;
+        lv2:default 0.5 ;
+        lv2:minimum 0.0 ;
+        lv2:maximum 1.0
+    ] .

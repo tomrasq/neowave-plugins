@@ -1,6 +1,7 @@
 #include <lv2/core/lv2.h>
 #include <math.h>
 #include <stdlib.h>
+#include "tables.h"
 
 #define ANTI_DENORMAL 1e-15f
 
@@ -12,16 +13,36 @@ typedef struct {
     float* mode;   // Port 4 (0.0=12AT7, 1.0=EL84, 2.0=Both)
 } TubeSim;
 
+static inline float lookup(const float* table, float x) {
+    // Clamp input to -1.0 to 1.0
+    if (x < -1.0f) x = -1.0f;
+    if (x > 1.0f) x = 1.0f;
+
+    // Map -1.0..1.0 to 0..TABLE_SIZE-1
+    float pos = (x + 1.0f) * 0.5f * (TABLE_SIZE - 1);
+    int index = (int)pos;
+    float frac = pos - index;
+
+    // Linear interpolation
+    if (index >= TABLE_SIZE - 1) return table[TABLE_SIZE - 1];
+    return table[index] * (1.0f - frac) + table[index + 1] * frac;
+}
+
+static inline float grid_clip(float x) {
+    // Hard clip the positive side only to simulate grid current
+    // This is what makes a 'hot' amp feel aggressive
+    if (x > 0.6f) return 0.6f + (x - 0.6f) * 0.1f; // Soft "ceiling"
+    return x;
+}
+
 // Mathematical approximation of tube transfer functions
 static inline float tube_12at7(float x) {
-    // Asymmetric soft clipper for even harmonics
-    if (x > 0.0f) return 1.0f - expf(-x);
-    return -0.8f * (1.0f - expf(x / 0.8f));
+    return lookup(table_12at7, x);
 }
 
 static inline float tube_el84(float x) {
-    // Harder, more compressed power tube feel
-    return tanhf(x * 1.2f);
+    x = grid_clip(x * 1.5f); // Pre-gain boost into the grid
+    return lookup(table_el84, x);
 }
 
 static LV2_Handle instantiate(const LV2_Descriptor* desc, double rate, const char* path, const LV2_Feature* const* features) {
