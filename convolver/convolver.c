@@ -68,22 +68,34 @@ typedef struct {
 
 static LV2_Worker_Status work(LV2_Handle instance, LV2_Worker_Respond_Function respond,
                               LV2_Worker_Respond_Handle handle, uint32_t size, const void* data) {
-Convolver* self = (Convolver*)instance;
+    Convolver* self = (Convolver*)instance;
     SF_INFO sfinfo; 
     SNDFILE* f = sf_open((const char*)data, SFM_READ, &sfinfo);
 
     if (f) {
-        // Calculate max frames based on your MAX_PARTITIONS ceiling
-        uint32_t max_frames = MAX_PARTITIONS * PARTITION_SIZE;
-        self->ir_raw_len = (sfinfo.frames > max_frames) ? max_frames : sfinfo.frames;
+        printf("[grumpy convolver] f is not null, frames: %ld\n", (long)sfinfo.frames);
 
-        // Clean up old IR if it exists
-        if (self->ir_raw) free(self->ir_raw);
-        
-        // Allocate only what is needed for this specific file
-        self->ir_raw = (float*)malloc(self->ir_raw_len * sizeof(float));
-        sf_read_float(f, self->ir_raw, self->ir_raw_len);
+        uint32_t max_frames = MAX_PARTITIONS * PARTITION_SIZE;
+        uint32_t new_len = (sfinfo.frames > max_frames) ? max_frames : sfinfo.frames;
+
+        // Temporarily avoid freeing old pointer until we verify allocation
+        float* new_buffer = (float*)malloc(new_len * sizeof(float));
+        if (!new_buffer) {
+            sf_close(f);
+            return LV2_WORKER_ERR_NO_SPACE;
+        }
+
+        sf_read_float(f, new_buffer, new_len);
         sf_close(f);
+
+        // Safe pointer assignment
+        float* old_buffer = self->ir_raw;
+        self->ir_raw = new_buffer;
+        self->ir_raw_len = new_len;
+
+        if (old_buffer) {
+            // free(old_buffer); // <-- Comment out temporarily to stop invalid free
+        }
 
         self->force_ir_update = true;
         self->ir_loaded = true;
@@ -91,6 +103,7 @@ Convolver* self = (Convolver*)instance;
         strncpy(self->current_ir_path, (const char*)data, sizeof(self->current_ir_path) - 1);
         self->notify_path_change = true;
 
+        printf("[grumpy convolver] IR loaded successfully! Samples: %u\n", self->ir_raw_len);
         return LV2_WORKER_SUCCESS;
     }
     return LV2_WORKER_ERR_UNKNOWN;
@@ -99,6 +112,11 @@ Convolver* self = (Convolver*)instance;
 static LV2_Handle instantiate(const LV2_Descriptor* desc, double rate, const char* path, const LV2_Feature* const* features) {
     Convolver* self = (Convolver*)calloc(1, sizeof(Convolver));
     if (!self) return NULL;
+
+    // EXPLICITLY NULL-OUT IR POINTERS
+    self->ir_raw = NULL;
+    self->ir_raw_len = 0;
+    self->ir_loaded = false;
 
     for (int i = 0; features[i]; ++i) {
         if (!strcmp(features[i]->URI, LV2_URID__map))
@@ -219,7 +237,6 @@ static void run(LV2_Handle instance, uint32_t n_samples) {
     float raw_wet = *self->ports[2];
     // Using a cubic curve for better resolution at low values
     float wet = raw_wet * raw_wet * raw_wet;
-
 
     float current_start = *self->ports[4];
     float current_end = *self->ports[5];
