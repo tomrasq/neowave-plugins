@@ -1,6 +1,7 @@
 #include <lv2/core/lv2.h>
 #include <math.h>
 #include <stdlib.h>
+#include <string.h>
 
 #define MAX_DELAY_SAMPLES 4096 
 #define ANTI_DENORMAL 1e-15f
@@ -38,6 +39,17 @@ static void connect_port(LV2_Handle instance, uint32_t port, void* data) {
         case 3: self->mix       = (float*)data; break;
         case 4: self->depth     = (float*)data; break;
     }
+}
+
+/* Clear the delay line and filter memory on transport restart so a stopped
+ * chorus cannot resume with audio from before the stop. */
+static void activate(LV2_Handle instance) {
+    GrumpyChorus* self = (GrumpyChorus*)instance;
+    if (!self) return;
+    if (self->buffer) memset(self->buffer, 0, MAX_DELAY_SAMPLES * sizeof(float));
+    self->write_ptr = 0;
+    self->lfo_phase = 0.0f;
+    self->hp_state = 0.0f;
 }
 
 static void run(LV2_Handle instance, uint32_t n_samples) {
@@ -100,9 +112,9 @@ static void cleanup(LV2_Handle instance) {
 static const LV2_Descriptor descriptor = {
     .URI = "https://grumpydog.dev/plugins/chorus",
     .instantiate = instantiate, 
-    .connect_port = connect_port, 
-    .activate = NULL,
-    .run = run, 
+    .connect_port = connect_port,
+    .activate = activate,
+    .run = run,
     .deactivate = NULL,
     .cleanup = cleanup,
     .extension_data = NULL

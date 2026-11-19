@@ -164,6 +164,32 @@ static void connect_port(LV2_Handle instance, uint32_t port, void* data) {
     ((Convolver*)instance)->ports[port] = (float*)data;
 }
 
+/* Clear the convolution history and FIFO delay lines. Without this, stopping
+ * the transport freezes whatever audio is still in the partition histories;
+ * the next play resumes from that state and plays the leftover tail even
+ * when there is no clip under the playhead. */
+static void activate(LV2_Handle instance) {
+    Convolver* self = (Convolver*)instance;
+    if (!self) return;
+
+    for (int i = 0; i < MAX_PARTITIONS; i++) {
+        if (self->audio_history[i]) {
+            memset(self->audio_history[i], 0,
+                   (FFT_SIZE / 2 + 1) * sizeof(fftwf_complex));
+        }
+    }
+
+    memset(self->prev_input, 0, sizeof(self->prev_input));
+    memset(self->in_fifo, 0, sizeof(self->in_fifo));
+    memset(self->out_fifo, 0, sizeof(self->out_fifo));
+    memset(self->y_freq, 0, (FFT_SIZE / 2 + 1) * sizeof(fftwf_complex));
+    memset(self->fft_in, 0, FFT_SIZE * sizeof(float));
+    memset(self->fft_out, 0, FFT_SIZE * sizeof(float));
+
+    self->history_idx = 0;
+    self->fifo_pos = 0;
+}
+
 static void handle_ir_state_load(Convolver *self) {
     bool ui_requested_state = false; // Local scope, no struct bloat
 
@@ -371,7 +397,7 @@ static const void* extension_data(const char* uri) {
 
 static const LV2_Descriptor descriptor = {
     .URI = "https://grumpydog.dev/plugins/convolver",
-    .instantiate = instantiate, .connect_port = connect_port, .activate = NULL,
+    .instantiate = instantiate, .connect_port = connect_port, .activate = activate,
     .run = run, .deactivate = NULL, .cleanup = cleanup, .extension_data = extension_data
 };
 
