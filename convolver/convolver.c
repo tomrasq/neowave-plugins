@@ -2,6 +2,11 @@
 #include <string.h>
 #include <stdbool.h>
 #include <math.h>
+#if defined(__x86_64__) || defined(__i386__)
+#    include <immintrin.h>
+#endif
+
+static bool g_use_avx2 = false;
 #include <stdatomic.h>
 #include <sndfile.h>
 #include <fftw3.h>
@@ -17,22 +22,41 @@
 // Partitioning Constants
 #define PARTITION_SIZE 1024
 #define FFT_SIZE (PARTITION_SIZE * 2)
+#define BINS (FFT_SIZE / 2 + 1)
 #define MAX_PARTITIONS 512
 #define ANTI_DENORMAL 1e-15f
+#define PREPARED_POOL 3
+#define WORK_JOB_MAGIC 0x4E574352u /* "NWCR" */
+
+static void cleanup(LV2_Handle instance);
 
 typedef struct {
     LV2_URID atom_Object, atom_Blank, atom_Path, atom_URID;
     LV2_URID patch_Set, patch_Get, patch_property, patch_value, file_prop;
 } URIDs;
 
+/* IR FFT data prepared off the audio thread. The audio thread copies the bins
+ * into its private ir_parts arrays, then returns the slot to the worker via
+ * recycle_stack. No allocation or free happens in run(). */
+typedef struct PreparedIR {
+    uint32_t len;
+    char path[1024];
+    int num_partitions;
+    float start;
+    float end;
+    fftwf_complex* parts[2][MAX_PARTITIONS];
+    struct PreparedIR* next;
+} PreparedIR;
+
+typedef struct {
+    uint32_t magic;
+    uint32_t kind; /* 0 = trim change */
+    float start;
+    float end;
+} WorkJob;
+
 /* All DSP state that must exist once per channel. */
 typedef struct {
-    float* ir_raw;
-    uint32_t ir_raw_len;
-    volatile bool ir_loaded;
-    volatile bool force_ir_update;
-
-    // Partitioning Buffers
     int num_partitions;
     fftwf_complex* ir_parts[MAX_PARTITIONS];
     fftwf_complex* audio_history[MAX_PARTITIONS];
@@ -53,20 +77,32 @@ typedef struct {
 
     float last_start;
     float last_end;
+    bool ir_loaded;
 } ConvolverChannel;
-
-/* IR data is loaded on the LV2 worker thread and applied on the audio thread. */
-typedef struct {
-    float* channels[2];
-    uint32_t len;
-    char path[1024];
-} PendingIR;
 
 typedef struct {
     float* ports[10];
 
     ConvolverChannel ch[2];
-    _Atomic(PendingIR*) pending_ir;
+
+    /* Worker -> audio mailbox and audio -> worker recycle stack. */
+    _Atomic(PreparedIR*) ready_ir;
+    _Atomic(PreparedIR*) recycle_stack;
+    PreparedIR* free_list;
+    PreparedIR prepared_pool[PREPARED_POOL];
+
+    /* Owned by the worker thread only. */
+    float* worker_raw[2];
+    uint32_t worker_raw_len;
+    char worker_path[1024];
+    float* worker_fft_in;
+
+    /* Audio thread writes these; worker reads them for IR-load jobs. */
+    _Atomic(uint32_t) request_start_bits;
+    _Atomic(uint32_t) request_end_bits;
+    float requested_start;
+    float requested_end;
+    bool trim_request_pending;
 
     LV2_URID_Map* map;
     LV2_Worker_Schedule* schedule;
@@ -80,20 +116,121 @@ typedef struct {
     LV2_Atom_Forge forge;
 } Convolver;
 
-static void free_pending_ir(PendingIR* p) {
+static uint32_t float_bits(float value) {
+    uint32_t bits;
+    memcpy(&bits, &value, sizeof(bits));
+    return bits;
+}
+
+static float bits_float(uint32_t bits) {
+    float value;
+    memcpy(&value, &bits, sizeof(value));
+    return value;
+}
+
+static void free_prepared_parts(PreparedIR* p) {
     if (!p) return;
-    free(p->channels[0]);
-    free(p->channels[1]);
-    free(p);
+    for (int c = 0; c < 2; ++c) {
+        for (int i = 0; i < MAX_PARTITIONS; ++i) {
+            if (p->parts[c][i]) {
+                fftwf_free(p->parts[c][i]);
+                p->parts[c][i] = NULL;
+            }
+        }
+    }
+}
+
+static void drain_recycled(Convolver* self) {
+    PreparedIR* list =
+        atomic_exchange_explicit(&self->recycle_stack, NULL, memory_order_acquire);
+    while (list) {
+        PreparedIR* next = list->next;
+        list->next = self->free_list;
+        self->free_list = list;
+        list = next;
+    }
+}
+
+/* Compute the same trim window and partition count the old audio-thread path
+ * used, then FFT each slice into a worker-owned prepared slot. */
+static void build_and_publish(Convolver* self, float start, float end) {
+    if (!self->worker_raw[0] || self->worker_raw_len == 0 ||
+        !self->worker_fft_in || !self->ch[0].plan_fwd) return;
+
+    drain_recycled(self);
+
+    /* An unpublished slot can be reclaimed directly; the audio thread has not
+     * seen it yet. */
+    PreparedIR* stale = atomic_exchange_explicit(&self->ready_ir, NULL,
+                                                 memory_order_acq_rel);
+    if (stale) {
+        stale->next = self->free_list;
+        self->free_list = stale;
+    }
+
+    PreparedIR* p = self->free_list;
+    if (!p) {
+        /* All slots are still in flight. The audio thread keeps requesting
+         * this trim while it differs from the adopted one, so a later worker
+         * job will build it. */
+        return;
+    }
+    self->free_list = p->next;
+    p->next = NULL;
+
+    uint32_t len = self->worker_raw_len;
+    uint32_t start_idx = (uint32_t)(start * (float)len);
+    uint32_t end_idx = (uint32_t)(end * (float)len);
+
+    if (start_idx >= len) start_idx = len - 1;
+    if (end_idx <= start_idx) end_idx = start_idx + 1;
+
+    uint32_t active_len = end_idx - start_idx;
+    int num_partitions = (int)((active_len + PARTITION_SIZE - 1) / PARTITION_SIZE);
+    if (num_partitions > MAX_PARTITIONS) num_partitions = MAX_PARTITIONS;
+
+    for (int c = 0; c < 2; ++c) {
+        for (int part = 0; part < num_partitions; ++part) {
+            memset(self->worker_fft_in, 0, FFT_SIZE * sizeof(float));
+            int offset = part * PARTITION_SIZE;
+            int to_copy = (int)active_len - offset;
+            if (to_copy > PARTITION_SIZE) to_copy = PARTITION_SIZE;
+            if (to_copy > 0) {
+                memcpy(self->worker_fft_in,
+                       &self->worker_raw[c][start_idx + offset],
+                       (size_t)to_copy * sizeof(float));
+            }
+            fftwf_execute_dft_r2c(self->ch[0].plan_fwd, self->worker_fft_in,
+                                  p->parts[c][part]);
+        }
+    }
+
+    p->len = len;
+    p->num_partitions = num_partitions;
+    p->start = start;
+    p->end = end;
+    strncpy(p->path, self->worker_path, sizeof(p->path) - 1);
+    p->path[sizeof(p->path) - 1] = '\0';
+
+    atomic_store_explicit(&self->ready_ir, p, memory_order_release);
 }
 
 static LV2_Worker_Status work(LV2_Handle instance, LV2_Worker_Respond_Function respond,
-                              LV2_Worker_Respond_Handle handle, uint32_t size, const void* data) {
+                               LV2_Worker_Respond_Handle handle, uint32_t size, const void* data) {
     Convolver* self = (Convolver*)instance;
     (void)respond;
     (void)handle;
 
     if (!data || size == 0) return LV2_WORKER_ERR_UNKNOWN;
+
+    if (size == sizeof(WorkJob)) {
+        WorkJob job;
+        memcpy(&job, data, sizeof(job));
+        if (job.magic == WORK_JOB_MAGIC && job.kind == 0) {
+            build_and_publish(self, job.start, job.end);
+            return LV2_WORKER_SUCCESS;
+        }
+    }
 
     SF_INFO sfinfo = {0};
     SNDFILE* f = sf_open((const char*)data, SFM_READ, &sfinfo);
@@ -115,8 +252,8 @@ static LV2_Worker_Status work(LV2_Handle instance, LV2_Worker_Respond_Function r
     }
 
     float* raw[2] = {
-        (float*)calloc(new_len, sizeof(float)),
-        (float*)calloc(new_len, sizeof(float))
+        (float*)malloc((size_t)new_len * sizeof(float)),
+        (float*)malloc((size_t)new_len * sizeof(float))
     };
     float* interleaved = (float*)malloc((size_t)new_len * (size_t)file_channels * sizeof(float));
 
@@ -139,27 +276,29 @@ static LV2_Worker_Status work(LV2_Handle instance, LV2_Worker_Respond_Function r
     }
     free(interleaved);
 
-    PendingIR* pending = (PendingIR*)malloc(sizeof(PendingIR));
-    if (!pending) {
-        free(raw[0]);
-        free(raw[1]);
-        return LV2_WORKER_ERR_NO_SPACE;
-    }
+    free(self->worker_raw[0]);
+    free(self->worker_raw[1]);
+    self->worker_raw[0] = raw[0];
+    self->worker_raw[1] = raw[1];
+    self->worker_raw_len = new_len;
+    strncpy(self->worker_path, (const char*)data, sizeof(self->worker_path) - 1);
+    self->worker_path[sizeof(self->worker_path) - 1] = '\0';
 
-    pending->channels[0] = raw[0];
-    pending->channels[1] = raw[1];
-    pending->len = new_len;
-    strncpy(pending->path, (const char*)data, sizeof(pending->path) - 1);
-    pending->path[sizeof(pending->path) - 1] = '\0';
-
-    /* If another load arrived before the audio thread applied the previous
-     * one, the older pending buffers are no longer needed. */
-    PendingIR* old = atomic_exchange_explicit(&self->pending_ir, pending, memory_order_acq_rel);
-    free_pending_ir(old);
-
-    printf("[grumpy convolver] IR loaded: %u frames, %d channel(s), %s\n",
-           new_len, file_channels, pending->path);
+    const float start = bits_float(atomic_load_explicit(&self->request_start_bits,
+                                                        memory_order_acquire));
+    const float end = bits_float(atomic_load_explicit(&self->request_end_bits,
+                                                      memory_order_acquire));
+    build_and_publish(self, start, end);
     return LV2_WORKER_SUCCESS;
+}
+
+static void destroy_prepared_pool(Convolver* self) {
+    for (int i = 0; i < PREPARED_POOL; ++i) {
+        free_prepared_parts(&self->prepared_pool[i]);
+    }
+    self->free_list = NULL;
+    atomic_store_explicit(&self->ready_ir, NULL, memory_order_relaxed);
+    atomic_store_explicit(&self->recycle_stack, NULL, memory_order_relaxed);
 }
 
 static LV2_Handle instantiate(const LV2_Descriptor* desc, double rate, const char* path, const LV2_Feature* const* features) {
@@ -168,7 +307,12 @@ static LV2_Handle instantiate(const LV2_Descriptor* desc, double rate, const cha
     Convolver* self = (Convolver*)calloc(1, sizeof(Convolver));
     if (!self) return NULL;
 
-    atomic_init(&self->pending_ir, NULL);
+    atomic_init(&self->ready_ir, NULL);
+    atomic_init(&self->recycle_stack, NULL);
+    atomic_init(&self->request_start_bits, float_bits(0.0f));
+    atomic_init(&self->request_end_bits, float_bits(1.0f));
+    self->requested_start = 0.0f;
+    self->requested_end = 1.0f;
 
     for (int i = 0; features[i]; ++i) {
         if (!strcmp(features[i]->URI, LV2_URID__map))
@@ -198,20 +342,57 @@ static LV2_Handle instantiate(const LV2_Descriptor* desc, double rate, const cha
         ConvolverChannel* ch = &self->ch[c];
 
         for (int i = 0; i < MAX_PARTITIONS; i++) {
-            ch->ir_parts[i] = fftwf_alloc_complex(FFT_SIZE / 2 + 1);
-            ch->audio_history[i] = fftwf_alloc_complex(FFT_SIZE / 2 + 1);
-            memset(ch->audio_history[i], 0, (FFT_SIZE / 2 + 1) * sizeof(fftwf_complex));
+            ch->ir_parts[i] = fftwf_alloc_complex(BINS);
+            ch->audio_history[i] = fftwf_alloc_complex(BINS);
+            if (!ch->ir_parts[i] || !ch->audio_history[i]) {
+                cleanup((LV2_Handle)self);
+                return NULL;
+            }
+            memset(ch->audio_history[i], 0, BINS * sizeof(fftwf_complex));
         }
 
-        ch->y_freq = fftwf_alloc_complex(FFT_SIZE / 2 + 1);
+        ch->y_freq = fftwf_alloc_complex(BINS);
         ch->fft_in = fftwf_alloc_real(FFT_SIZE);
         ch->fft_out = fftwf_alloc_real(FFT_SIZE);
+        if (!ch->y_freq || !ch->fft_in || !ch->fft_out) {
+            cleanup((LV2_Handle)self);
+            return NULL;
+        }
 
         ch->plan_fwd = fftwf_plan_dft_r2c_1d(FFT_SIZE, ch->fft_in, ch->audio_history[0], FFTW_MEASURE);
         ch->plan_inv = fftwf_plan_dft_c2r_1d(FFT_SIZE, ch->y_freq, ch->fft_out, FFTW_MEASURE);
+        if (!ch->plan_fwd || !ch->plan_inv) {
+            cleanup((LV2_Handle)self);
+            return NULL;
+        }
+    }
+
+    self->worker_fft_in = fftwf_alloc_real(FFT_SIZE);
+    if (!self->worker_fft_in) {
+        cleanup((LV2_Handle)self);
+        return NULL;
+    }
+
+    for (int slot = 0; slot < PREPARED_POOL; ++slot) {
+        PreparedIR* p = &self->prepared_pool[slot];
+        for (int c = 0; c < 2; ++c) {
+            for (int i = 0; i < MAX_PARTITIONS; ++i) {
+                p->parts[c][i] = fftwf_alloc_complex(BINS);
+                if (!p->parts[c][i]) {
+                    cleanup((LV2_Handle)self);
+                    return NULL;
+                }
+            }
+        }
+        p->next = self->free_list;
+        self->free_list = p;
     }
 
     self->needs_initial_load = false;
+#if defined(__x86_64__) || defined(__i386__)
+    __builtin_cpu_init();
+    g_use_avx2 = __builtin_cpu_supports("avx2");
+#endif
     lv2_atom_forge_init(&self->forge, self->map);
 
     return (LV2_Handle)self;
@@ -234,15 +415,14 @@ static void activate(LV2_Handle instance) {
 
         for (int i = 0; i < MAX_PARTITIONS; i++) {
             if (ch->audio_history[i]) {
-                memset(ch->audio_history[i], 0,
-                       (FFT_SIZE / 2 + 1) * sizeof(fftwf_complex));
+                memset(ch->audio_history[i], 0, BINS * sizeof(fftwf_complex));
             }
         }
 
         memset(ch->prev_input, 0, sizeof(ch->prev_input));
         memset(ch->in_fifo, 0, sizeof(ch->in_fifo));
         memset(ch->out_fifo, 0, sizeof(ch->out_fifo));
-        memset(ch->y_freq, 0, (FFT_SIZE / 2 + 1) * sizeof(fftwf_complex));
+        memset(ch->y_freq, 0, BINS * sizeof(fftwf_complex));
         memset(ch->fft_in, 0, FFT_SIZE * sizeof(float));
         memset(ch->fft_out, 0, FFT_SIZE * sizeof(float));
 
@@ -251,33 +431,66 @@ static void activate(LV2_Handle instance) {
     }
 }
 
-/* Take ownership of any IR loaded by the worker thread. Runs on the audio
- * thread, so freeing the previous IR here avoids a cross-thread free race. */
-static void apply_pending_ir(Convolver* self) {
-    PendingIR* pending = atomic_exchange_explicit(&self->pending_ir, NULL, memory_order_acquire);
-    if (!pending) return;
+/* Audio thread: publish a trim change to the worker. Repeated requests while
+ * the change is outstanding are harmless; build_and_publish() drops jobs when
+ * every prepared slot is still in flight. */
+static void request_trim_prep(Convolver* self, float start, float end) {
+    if (!self || !self->schedule) return;
+    if (fabsf(start - self->requested_start) <= 0.001f &&
+        fabsf(end - self->requested_end) <= 0.001f) return;
+
+    self->requested_start = start;
+    self->requested_end = end;
+    atomic_store_explicit(&self->request_start_bits, float_bits(start),
+                          memory_order_release);
+    atomic_store_explicit(&self->request_end_bits, float_bits(end),
+                          memory_order_release);
+
+    WorkJob job = {
+        .magic = WORK_JOB_MAGIC,
+        .kind = 0,
+        .start = start,
+        .end = end,
+    };
+    self->schedule->schedule_work(self->schedule->handle, sizeof(job), &job);
+    self->trim_request_pending = true;
+}
+
+/* Audio thread: adopt the newest prepared IR. The history clear here is the
+ * same one the old force_ir_update path performed; dropping it produced the
+ * loud stale-tail regression. */
+static void adopt_ready_ir(Convolver* self) {
+    PreparedIR* p = atomic_exchange_explicit(&self->ready_ir, NULL,
+                                             memory_order_acquire);
+    if (!p) return;
 
     for (int c = 0; c < 2; c++) {
         ConvolverChannel* ch = &self->ch[c];
-        float* old = ch->ir_raw;
-
-        ch->ir_raw = pending->channels[c];
-        ch->ir_raw_len = pending->len;
+        for (int part = 0; part < p->num_partitions; ++part) {
+            memcpy(ch->ir_parts[part], p->parts[c][part],
+                   BINS * sizeof(fftwf_complex));
+        }
+        ch->num_partitions = p->num_partitions;
         ch->ir_loaded = true;
-        ch->force_ir_update = true;
+        ch->last_start = p->start;
+        ch->last_end = p->end;
 
-        free(old);
+        for (int i = 0; i < MAX_PARTITIONS; i++) {
+            memset(ch->audio_history[i], 0, BINS * sizeof(fftwf_complex));
+        }
     }
 
-    strncpy(self->current_ir_path, pending->path, sizeof(self->current_ir_path) - 1);
+    strncpy(self->current_ir_path, p->path, sizeof(self->current_ir_path) - 1);
     self->current_ir_path[sizeof(self->current_ir_path) - 1] = '\0';
     self->notify_path_change = true;
+    self->trim_request_pending = false;
 
-    free(pending);
+    p->next = atomic_load_explicit(&self->recycle_stack, memory_order_relaxed);
+    atomic_store_explicit(&self->recycle_stack, p, memory_order_release);
 }
 
 static void handle_ir_state_load(Convolver *self) {
-    apply_pending_ir(self);
+    adopt_ready_ir(self);
 
     bool ui_requested_state = false;
 
@@ -335,50 +548,48 @@ static void handle_ir_state_load(Convolver *self) {
     lv2_atom_forge_pop(&self->forge, &frame);
 }
 
-static void process_channel(ConvolverChannel* ch, const float* in, float* out,
-                            uint32_t n_samples, float wet, float gain,
-                            float current_start, float current_end) {
+
+#if defined(__x86_64__) || defined(__i386__)
+__attribute__((target("avx2")))
+static void accumulate_partition_avx2(fftwf_complex* restrict y,
+                                      const fftwf_complex* restrict x,
+                                      const fftwf_complex* restrict h,
+                                      int bins) {
+    const __m256i idx_r = _mm256_set_epi32(6, 6, 4, 4, 2, 2, 0, 0);
+    const __m256i idx_i = _mm256_set_epi32(7, 7, 5, 5, 3, 3, 1, 1);
+    int i = 0;
+    for (; i + 3 < bins; i += 4) {
+        __m256 xv = _mm256_loadu_ps(&x[i][0]);
+        __m256 hv = _mm256_loadu_ps(&h[i][0]);
+        __m256 xr = _mm256_permutevar8x32_ps(xv, idx_r);
+        __m256 xi = _mm256_permutevar8x32_ps(xv, idx_i);
+        __m256 hr = _mm256_permutevar8x32_ps(hv, idx_r);
+        __m256 hi = _mm256_permutevar8x32_ps(hv, idx_i);
+        __m256 real = _mm256_sub_ps(_mm256_mul_ps(xr, hr), _mm256_mul_ps(xi, hi));
+        __m256 imag = _mm256_add_ps(_mm256_mul_ps(xr, hi), _mm256_mul_ps(xi, hr));
+        __m256 inc = _mm256_blend_ps(real, imag, 0xAA);
+        _mm256_storeu_ps(&y[i][0], _mm256_add_ps(_mm256_loadu_ps(&y[i][0]), inc));
+    }
+    for (; i < bins; ++i) {
+        y[i][0] += x[i][0] * h[i][0] - x[i][1] * h[i][1];
+        y[i][1] += x[i][0] * h[i][1] + x[i][1] * h[i][0];
+    }
+}
+#endif
+
+static void process_channel(ConvolverChannel* ch, const float* in,
+                            float* out, uint32_t n_samples,
+                            float wet, float gain) {
     if (!ch || !in || !out) return;
 
-    if (!ch->ir_loaded || !ch->ir_raw) {
+    if (!ch->ir_loaded) {
         for (uint32_t i = 0; i < n_samples; ++i) out[i] = in[i] * gain;
         return;
     }
 
-    if (ch->force_ir_update ||
-            fabsf(current_start - ch->last_start) > 0.001f ||
-            fabsf(current_end - ch->last_end) > 0.001f) {
-        uint32_t start_idx = (uint32_t)(current_start * ch->ir_raw_len);
-        uint32_t end_idx   = (uint32_t)(current_end * ch->ir_raw_len);
-
-        if (start_idx >= ch->ir_raw_len) start_idx = ch->ir_raw_len - 1;
-        if (end_idx <= start_idx) end_idx = start_idx + 1;
-
-        uint32_t active_len = end_idx - start_idx;
-        ch->num_partitions = (active_len + PARTITION_SIZE - 1) / PARTITION_SIZE;
-        if (ch->num_partitions > MAX_PARTITIONS) ch->num_partitions = MAX_PARTITIONS;
-
-        for (int p = 0; p < ch->num_partitions; p++) {
-            memset(ch->fft_in, 0, FFT_SIZE * sizeof(float));
-            int offset = p * PARTITION_SIZE;
-            int to_copy = (int)active_len - offset;
-
-            if (to_copy > PARTITION_SIZE) to_copy = PARTITION_SIZE;
-            if (to_copy > 0) {
-                memcpy(ch->fft_in, &ch->ir_raw[start_idx + offset], (size_t)to_copy * sizeof(float));
-            }
-            fftwf_execute_dft_r2c(ch->plan_fwd, ch->fft_in, ch->ir_parts[p]);
-        }
-
-        for (int i = 0; i < MAX_PARTITIONS; i++) {
-            memset(ch->audio_history[i], 0, (FFT_SIZE / 2 + 1) * sizeof(fftwf_complex));
-        }
-
-        ch->last_start = current_start;
-        ch->last_end = current_end;
-        ch->force_ir_update = false;
-    }
-
+    const int bins = BINS;
+    const float one_minus_wet = 1.0f - wet;
+    const float scale = 1.0f / FFT_SIZE;
     uint32_t processed = 0;
     while (processed < n_samples) {
         uint32_t chunk = PARTITION_SIZE - (uint32_t)ch->fifo_pos;
@@ -391,7 +602,7 @@ static void process_channel(ConvolverChannel* ch, const float* in, float* out,
         for (uint32_t i = 0; i < chunk; i++) {
             float dry_sig = in[processed + i];
             float wet_sig = ch->out_fifo[ch->fifo_pos + i];
-            out[processed + i] = (dry_sig * (1.0f - wet) + wet_sig * wet) * gain;
+            out[processed + i] = (dry_sig * one_minus_wet + wet_sig * wet) * gain;
         }
 
         ch->fifo_pos += (int)chunk;
@@ -403,27 +614,33 @@ static void process_channel(ConvolverChannel* ch, const float* in, float* out,
             memcpy(ch->prev_input, ch->in_fifo, PARTITION_SIZE * sizeof(float));
 
             fftwf_execute_dft_r2c(ch->plan_fwd, ch->fft_in, ch->audio_history[ch->history_idx]);
-            memset(ch->y_freq, 0, (FFT_SIZE / 2 + 1) * sizeof(fftwf_complex));
+            memset(ch->y_freq, 0, bins * sizeof(fftwf_complex));
 
             for (int p = 0; p < ch->num_partitions; p++) {
                 int h_idx = (ch->history_idx - p + MAX_PARTITIONS) % MAX_PARTITIONS;
                 fftwf_complex* H_p = ch->ir_parts[p];
                 fftwf_complex* X_p = ch->audio_history[h_idx];
 
-                for (int i = 0; i < (FFT_SIZE / 2 + 1); i++) {
-                    ch->y_freq[i][0] += X_p[i][0] * H_p[i][0] - X_p[i][1] * H_p[i][1];
-                    ch->y_freq[i][1] += X_p[i][0] * H_p[i][1] + X_p[i][1] * H_p[i][0];
+#if defined(__x86_64__) || defined(__i386__)
+                if (g_use_avx2) {
+                    accumulate_partition_avx2(ch->y_freq, X_p, H_p, bins);
+                } else
+#endif
+                {
+                    for (int i = 0; i < bins; ++i) {
+                        ch->y_freq[i][0] += X_p[i][0] * H_p[i][0] - X_p[i][1] * H_p[i][1];
+                        ch->y_freq[i][1] += X_p[i][0] * H_p[i][1] + X_p[i][1] * H_p[i][0];
+                    }
                 }
             }
 
             fftwf_execute_dft_c2r(ch->plan_inv, ch->y_freq, ch->fft_out);
 
-            float scale = 1.0f / FFT_SIZE;
             for (int i = 0; i < PARTITION_SIZE; i++) {
                 ch->out_fifo[i] = ch->fft_out[PARTITION_SIZE + i] * scale;
             }
 
-            ch->history_idx = (ch->history_idx + 1) % MAX_PARTITIONS;
+            if (++ch->history_idx == MAX_PARTITIONS) ch->history_idx = 0;
             ch->fifo_pos = 0;
         }
     }
@@ -431,8 +648,6 @@ static void process_channel(ConvolverChannel* ch, const float* in, float* out,
 
 static void run(LV2_Handle instance, uint32_t n_samples) {
     Convolver* self = (Convolver*)instance;
-
-    handle_ir_state_load(self);
 
     float gain = *self->ports[3];
     float raw_wet = *self->ports[2];
@@ -442,20 +657,26 @@ static void run(LV2_Handle instance, uint32_t n_samples) {
     float current_start = *self->ports[4];
     float current_end = *self->ports[5];
 
+    request_trim_prep(self, current_start, current_end);
+    handle_ir_state_load(self);
+
     const float* in_l = self->ports[0];
     const float* in_r = self->ports[8] ? self->ports[8] : self->ports[0];
     float* out_l = self->ports[1];
     float* out_r = self->ports[9];
 
-    process_channel(&self->ch[0], in_l, out_l, n_samples, wet, gain, current_start, current_end);
-    process_channel(&self->ch[1], in_r, out_r, n_samples, wet, gain, current_start, current_end);
+    process_channel(&self->ch[0], in_l, out_l, n_samples, wet, gain);
+    process_channel(&self->ch[1], in_r, out_r, n_samples, wet, gain);
 }
 
 static void cleanup(LV2_Handle instance) {
     Convolver* self = (Convolver*)instance;
     if (!self) return;
 
-    free_pending_ir(atomic_exchange_explicit(&self->pending_ir, NULL, memory_order_acq_rel));
+    destroy_prepared_pool(self);
+    free(self->worker_raw[0]);
+    free(self->worker_raw[1]);
+    if (self->worker_fft_in) fftwf_free(self->worker_fft_in);
 
     for (int c = 0; c < 2; c++) {
         ConvolverChannel* ch = &self->ch[c];
@@ -464,20 +685,19 @@ static void cleanup(LV2_Handle instance) {
         if (ch->plan_inv) fftwf_destroy_plan(ch->plan_inv);
 
         for (int i = 0; i < MAX_PARTITIONS; i++) {
-            fftwf_free(ch->ir_parts[i]);
-            fftwf_free(ch->audio_history[i]);
+            if (ch->ir_parts[i]) fftwf_free(ch->ir_parts[i]);
+            if (ch->audio_history[i]) fftwf_free(ch->audio_history[i]);
         }
-        fftwf_free(ch->y_freq);
-        fftwf_free(ch->fft_in);
-        fftwf_free(ch->fft_out);
-        free(ch->ir_raw);
+        if (ch->y_freq) fftwf_free(ch->y_freq);
+        if (ch->fft_in) fftwf_free(ch->fft_in);
+        if (ch->fft_out) fftwf_free(ch->fft_out);
     }
 
     free(self);
 }
 
 static LV2_State_Status state_save(LV2_Handle instance, LV2_State_Store_Function store,
-                                   LV2_State_Handle handle, uint32_t flags, const LV2_Feature* const* features) {
+                                    LV2_State_Handle handle, uint32_t flags, const LV2_Feature* const* features) {
     (void)flags; (void)features;
     Convolver* self = (Convolver*)instance;
 
@@ -490,7 +710,7 @@ static LV2_State_Status state_save(LV2_Handle instance, LV2_State_Store_Function
 }
 
 static LV2_State_Status state_restore(LV2_Handle instance, LV2_State_Retrieve_Function retrieve,
-                                      LV2_State_Handle handle, uint32_t flags, const LV2_Feature* const* features) {
+                                       LV2_State_Handle handle, uint32_t flags, const LV2_Feature* const* features) {
     (void)flags; (void)features;
     Convolver* self = (Convolver*)instance;
     size_t size; uint32_t type, flags_ret;
@@ -516,8 +736,13 @@ static const void* extension_data(const char* uri) {
 
 static const LV2_Descriptor descriptor = {
     .URI = "https://grumpydog.dev/plugins/convolver",
-    .instantiate = instantiate, .connect_port = connect_port, .activate = activate,
-    .run = run, .deactivate = NULL, .cleanup = cleanup, .extension_data = extension_data
+    .instantiate = instantiate,
+    .connect_port = connect_port,
+    .activate = activate,
+    .run = run,
+    .deactivate = NULL,
+    .cleanup = cleanup,
+    .extension_data = extension_data
 };
 
 LV2_SYMBOL_EXPORT const LV2_Descriptor* lv2_descriptor(uint32_t index) {

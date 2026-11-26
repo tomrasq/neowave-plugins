@@ -25,7 +25,7 @@ The plugins will be installed to $HOME/.lv2, making them available to your favor
 
 ### 1. Convolver
 
-A high-performance convolution engine that lets you load Impulse Response (IR) files to simulate real spaces or cabinets.
+A high-performance convolution engine that lets you load Impulse Response (IR) files to simulate real spaces or cabinets. Stereo IR files are processed in true stereo; mono IR files are applied equally to both channels.
 
 **Usage**: Select a .wav file (currently the only supported format).
 
@@ -41,7 +41,16 @@ Simulates the warm, non-linear characteristics of vacuum tube amplifiers.
 
 ### 3. Chorus
 
-Adds thickness and width to your signal by modulating the pitch of a delayed version of the input. It uses a Low-Frequency Oscillator (LFO) to create a "shimmering" ensemble effect, perfect for adding movement to guitars or synths.
+A clean, warm, wide stereo chorus inspired by the classic Boss CE-1 / CE-2 analog character. Two delay lines are modulated by LFOs running 180° out of phase, giving the classic shimmering stereo image that sits beautifully on guitar, Wurlitzer, Rhodes, synths and vocals.
+
+**Controls:**
+- **Rate** — modulation speed (log sweep, ~0.03 Hz → 8 Hz). Precise at slow, subtle settings.
+- **Depth** — how far the delay time is modulated.
+- **Mix** — dry/wet blend.
+- **Warmth** — high-cut on the wet signal. Higher = darker, smoother and more vintage; keeps it clean and non-harsh on guitar and keys.
+- **Feedback** — subtle regeneration into the delay lines for a little extra body (CE-1 richness). Keep low for a clean chorus.
+
+**Usage:** Works with mono or stereo input and always produces a wide stereo output. For guitar, feed a mono signal to both inputs — the inverted LFOs create the stereo width automatically.
 
 ### 4. Tremolo
 
@@ -50,6 +59,12 @@ A classic volume modulation effect. It varies the amplitude of the signal over t
 ### 5. Tubescreamer
 
 A digital recreation of the legendary mid-boost overdrive pedal. It features a characteristic "hump" in the frequency response and symmetrical soft-clipping, providing a creamy, sustained drive that cuts through any mix.
+
+### 6. SoundFont
+
+A simple SF2/SF3 instrument. MIDI in, stereo out, one Gain control, and a file picker for the SoundFont. The path is saved with the project.
+
+FluidSynth is loaded at runtime, so no dev headers are needed to build. Install the FluidSynth shared library to use the plugin; without it, the plugin stays silent and logs a message.
 
 ## Credits
 

@@ -60,4 +60,50 @@
         lv2:default 0.5 ;
         lv2:minimum 0.0 ;
         lv2:maximum 1.0
+    ] , [
+        a lv2:ControlPort , lv2:InputPort ;
+        lv2:index 7 ;
+        lv2:symbol "time_r" ;
+        lv2:name "Time Right" ;
+        lv2:default 0.375 ;
+        lv2:minimum 0.0 ;
+        lv2:maximum 1.0 ;
+        rdfs:comment "Independent right delay time. 0..1 maps to 0..1000 ms."
+    ] , [
+        a lv2:ControlPort , lv2:InputPort ;
+        lv2:index 8 ;
+        lv2:symbol "mode" ;
+        lv2:name "Mode" ;
+        lv2:integer true ;
+        lv2:default 1 ;
+        lv2:minimum 0 ;
+        lv2:maximum 2 ;
+        rdfs:comment "Delay model: 0 = clean dual stereo, 1 = ping-pong stereo, 2 = tape echo (cross-fed, filtered and saturated)."
+    ] , [
+        a lv2:ControlPort , lv2:InputPort ;
+        lv2:index 9 ;
+        lv2:symbol "tone" ;
+        lv2:name "Tone" ;
+        lv2:default 6000.0 ;
+        lv2:minimum 1000.0 ;
+        lv2:maximum 16000.0 ;
+        rdfs:comment "Feedback low-pass cutoff in Hz; most audible in tape echo mode."
+    ] , [
+        a lv2:ControlPort , lv2:InputPort ;
+        lv2:index 10 ;
+        lv2:symbol "mod" ;
+        lv2:name "Wow / Flutter" ;
+        lv2:default 0.15 ;
+        lv2:minimum 0.0 ;
+        lv2:maximum 1.0 ;
+        rdfs:comment "Depth of slow independent modulation of the delay read positions; most audible in tape echo mode."
+    ] , [
+        a lv2:ControlPort , lv2:InputPort ;
+        lv2:index 11 ;
+        lv2:symbol "drive" ;
+        lv2:name "Tape Drive" ;
+        lv2:default 0.20 ;
+        lv2:minimum 0.0 ;
+        lv2:maximum 1.0 ;
+        rdfs:comment "Gentle soft saturation in the feedback path; active mainly in tape echo mode."
     ] .

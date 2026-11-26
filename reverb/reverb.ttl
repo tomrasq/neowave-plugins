@@ -6,8 +6,9 @@
 
 <https://grumpydog.dev/plugins/reverb>
     a lv2:Plugin ;
-    doap:name "Grumpy Reverb" ;
+    doap:name "Grumpy Plate Reverb" ;
     doap:license <http://opensource.org/licenses/isc> ;
+    rdfs:comment "Stereo plate reverb using Jon Dattorro's 1997 figure-eight topology: two decorrelated tanks with modulated decay diffusion, damping and multi-tap stereo outputs." ;
 
     doap:maintainer [
         a foaf:Person ;

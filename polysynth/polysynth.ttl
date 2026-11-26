@@ -49,10 +49,10 @@
         a lv2:ControlPort , lv2:InputPort ;
         lv2:index 4 ;
         lv2:symbol "cutoff" ;
-        lv2:name "Base Cutoff" ;
-        lv2:default 0.2 ;
-        lv2:minimum 0.01 ;
-        lv2:maximum 0.5    # Lowered from 0.99 to prevent mathematical explosion
+        lv2:name "Cutoff (Hz)" ;
+        lv2:default 1000.0 ;
+        lv2:minimum 20.0 ;
+        lv2:maximum 20000.0
     ] , [
         a lv2:ControlPort , lv2:InputPort ;
         lv2:index 5 ;
@@ -60,12 +60,15 @@
         lv2:name "Osc 1 Waveform" ;
         lv2:default 3 ;
         lv2:minimum 0 ;
-        lv2:maximum 3 ;
+        lv2:maximum 6 ;
         lv2:portProperty lv2:enumeration ;
         lv2:scalePoint [ rdfs:label "None" ; rdf:value 0 ] ,
                        [ rdfs:label "Sine" ; rdf:value 1 ] ,
                        [ rdfs:label "Square" ; rdf:value 2 ] ,
-                       [ rdfs:label "Sawtooth" ; rdf:value 3 ]
+                       [ rdfs:label "Sawtooth" ; rdf:value 3 ] ,
+                       [ rdfs:label "Triangle" ; rdf:value 4 ] ,
+                       [ rdfs:label "Noise" ; rdf:value 5 ] ,
+                       [ rdfs:label "PWM Square" ; rdf:value 6 ]
     ] , [
         a lv2:ControlPort , lv2:InputPort ;
         lv2:index 6 ;
@@ -81,12 +84,15 @@
         lv2:name "Osc 2 Waveform" ;
         lv2:default 2 ;
         lv2:minimum 0 ;
-        lv2:maximum 3 ;
+        lv2:maximum 6 ;
         lv2:portProperty lv2:enumeration ;
         lv2:scalePoint [ rdfs:label "None" ; rdf:value 0 ] ,
                        [ rdfs:label "Sine" ; rdf:value 1 ] ,
                        [ rdfs:label "Square" ; rdf:value 2 ] ,
-                       [ rdfs:label "Sawtooth" ; rdf:value 3 ]
+                       [ rdfs:label "Sawtooth" ; rdf:value 3 ] ,
+                       [ rdfs:label "Triangle" ; rdf:value 4 ] ,
+                       [ rdfs:label "Noise" ; rdf:value 5 ] ,
+                       [ rdfs:label "PWM Square" ; rdf:value 6 ]
     ] , [
         a lv2:ControlPort , lv2:InputPort ;
         lv2:index 8 ;
@@ -185,6 +191,71 @@
         lv2:symbol "f_env_amount" ;
         lv2:name "Filter Env Amount" ;
         lv2:default 0.5 ;
+        lv2:minimum 0.0 ;
+        lv2:maximum 1.0
+    ] , [
+        a lv2:ControlPort , lv2:InputPort ;
+        lv2:index 20 ;
+        lv2:symbol "portamento_mode" ;
+        lv2:name "Portamento Mode" ;
+        lv2:default 0 ;
+        lv2:minimum 0 ;
+        lv2:maximum 2 ;
+        lv2:portProperty lv2:enumeration ;
+        lv2:scalePoint [ rdfs:label "Poly" ; rdf:value 0 ] ,
+                       [ rdfs:label "Mono" ; rdf:value 1 ] ,
+                       [ rdfs:label "Legato" ; rdf:value 2 ]
+    ] , [
+        a lv2:ControlPort , lv2:InputPort ;
+        lv2:index 21 ;
+        lv2:symbol "glide_time" ;
+        lv2:name "Glide Time (s)" ;
+        lv2:default 0.1 ;
+        lv2:minimum 0.0 ;
+        lv2:maximum 2.0
+    ] , [
+        a lv2:ControlPort , lv2:InputPort ;
+        lv2:index 22 ;
+        lv2:symbol "pulse_width" ;
+        lv2:name "Pulse Width" ;
+        lv2:default 0.5 ;
+        lv2:minimum 0.0 ;
+        lv2:maximum 1.0
+    ] , [
+        a lv2:ControlPort , lv2:InputPort ;
+        lv2:index 23 ;
+        lv2:symbol "vel_to_amp" ;
+        lv2:name "Velocity to Amp" ;
+        lv2:default 1.0 ;
+        lv2:minimum 0.0 ;
+        lv2:maximum 1.0
+    ] , [
+        a lv2:ControlPort , lv2:InputPort ;
+        lv2:index 24 ;
+        lv2:symbol "vel_to_filter" ;
+        lv2:name "Velocity to Filter" ;
+        lv2:default 0.5 ;
+        lv2:minimum 0.0 ;
+        lv2:maximum 1.0
+    ] , [
+        a lv2:ControlPort , lv2:InputPort ;
+        lv2:index 25 ;
+        lv2:symbol "unison_voices" ;
+        lv2:name "Unison Voices" ;
+        lv2:default 1 ;
+        lv2:minimum 1 ;
+        lv2:maximum 4 ;
+        lv2:portProperty lv2:enumeration ;
+        lv2:scalePoint [ rdfs:label "1" ; rdf:value 1 ] ,
+                       [ rdfs:label "2" ; rdf:value 2 ] ,
+                       [ rdfs:label "3" ; rdf:value 3 ] ,
+                       [ rdfs:label "4" ; rdf:value 4 ]
+    ] , [
+        a lv2:ControlPort , lv2:InputPort ;
+        lv2:index 26 ;
+        lv2:symbol "unison_spread" ;
+        lv2:name "Unison Spread" ;
+        lv2:default 0.3 ;
         lv2:minimum 0.0 ;
         lv2:maximum 1.0
     ] .
