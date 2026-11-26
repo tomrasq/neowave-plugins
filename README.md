@@ -31,13 +31,14 @@ A high-performance convolution engine that lets you load Impulse Response (IR) f
 
 **Controls**: Includes parameters for Wet/Dry mix, Master Gain, and unique Sample Start/End sliders to trim your impulse response in real-time.  
 
-### 2. Tube Sim
+### 2. Tubeamp
 
-Simulates the warm, non-linear characteristics of vacuum tube amplifiers.  
+A light "hot tube" studio saturator for warming guitar, keys and mixes without heavy distortion. Uses a small asymmetric tanh lookup table plus DC blocking and a gentle output roll-off; no impulse responses, oversampling, or per-sample division.
 
-- 12AT7: Provides an asymmetric soft-clipping effect, rich in even harmonics for a classic preamp feel.  
-- EL84: A harder, more compressed saturation typical of power tubes.  
-- Both: Chains the 12AT7 (preamp) into the EL84 (power) for maximum harmonic saturation.  
+**Controls:**
+- **Drive** — input level into the saturator. Start low; 0 is exact bypass.
+- **Volume** — output level, with makeup gain so the stage still behaves like a hot amplifier.
+- **Warmth** — tube-style glue: gentle level-dependent compression, even harmonics, and a little HF softening. Default 0.5.
 
 ### 3. Chorus
 
