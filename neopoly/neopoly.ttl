@@ -55,7 +55,7 @@
                        [ rdfs:label "Square" ; rdf:value 1 ] ,
                        [ rdfs:label "Saw" ; rdf:value 2 ] ,
                        [ rdfs:label "Triangle" ; rdf:value 3 ] ;
-        nw:widget nw:knob ;
+        nw:widget nw:radio ;
         nw:page "Main" ;
         nw:group "Oscillator 1" ;
         nw:order 0
@@ -98,7 +98,7 @@
                        [ rdfs:label "Square" ; rdf:value 1 ] ,
                        [ rdfs:label "Saw" ; rdf:value 2 ] ,
                        [ rdfs:label "Triangle" ; rdf:value 3 ] ;
-        nw:widget nw:knob ;
+        nw:widget nw:radio ;
         nw:page "Main" ;
         nw:group "Oscillator 2" ;
         nw:order 0
@@ -335,7 +335,7 @@
         lv2:scalePoint [ rdfs:label "Filter" ; rdf:value 0 ] ,
                        [ rdfs:label "Pitch" ; rdf:value 1 ] ,
                        [ rdfs:label "Amp" ; rdf:value 2 ] ;
-        nw:widget nw:knob ;
+        nw:widget nw:radio ;
         nw:page "Main" ;
         nw:group "LFO" ;
         nw:order 2
