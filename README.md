@@ -1,8 +1,16 @@
-# lv2-plugins
+# neowave-plugins
 
-A collection of simple, basic LV2 plugins for Linux that can be used on any host available (Ardour, Carla, etc.).
-Instructions
-Dependencies
+This is a small collection of basic LV2 plugins, some of them made for [Neowave audio editor](github.com/tomrasq/neowave).
+
+Most are interoperable with other DAWs that support the LV2 protocol, but a few are written with the Neowave's LV2 extended protocol (they may work with other editors as well but the specifics will be ignored).
+
+I've made these plugins based on my own needs, so do not expect something extremely good, meant to be used in professional setups.
+
+As a guitarplayer, the most important ones are the Convolver (cab simulation with proper impulse responses), Tubescreamer, Delay, etc. Reverb can be either be achieved using DSP simulation or the Convolver.
+
+All plugins were made using AI-assisted methods, with different models.
+
+## Dependencies
 
 You will need the following libraries and headers installed on your system to compile:
 
@@ -20,6 +28,9 @@ make install
 ```
 
 The plugins will be installed to $HOME/.lv2, making them available to your favorite DAW or plugin host.
+
+To uninstall the plugin, just use `make clean`.
+
 
 ## Included Plugins
 
@@ -67,6 +78,4 @@ A simple SF2/SF3 instrument. MIDI in, stereo out, one Gain control, and a file p
 
 FluidSynth is loaded at runtime, so no dev headers are needed to build. Install the FluidSynth shared library to use the plugin; without it, the plugin stays silent and logs a message.
 
-## Credits
 
-Maintained by tomrasq [grumpydog.dev](https://grumpydog.dev).
