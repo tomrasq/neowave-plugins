@@ -1,4 +1,4 @@
-PLUGIN_NAME = reverb2
+PLUGIN_NAME = limiter
 BUNDLE = $(PLUGIN_NAME).lv2
 INSTALL_DIR = $(HOME)/.lv2
 

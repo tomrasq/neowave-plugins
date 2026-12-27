@@ -1,0 +1,105 @@
+@prefix doap:  <http://usefulinc.com/ns/doap#> .
+@prefix foaf:  <http://xmlns.com/foaf/0.1/> .
+@prefix lv2:   <http://lv2plug.in/ns/lv2core#> .
+@prefix nw:    <urn:neowave:ui:> .
+@prefix rdf:   <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs:  <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix units: <http://lv2plug.in/ns/extensions/units#> .
+
+<https://grumpydog.dev/plugins/limiter>
+    a lv2:LimiterPlugin , lv2:Plugin ;
+    doap:name "Grumpy Limiter" ;
+    doap:license <http://opensource.org/licenses/isc> ;
+    doap:maintainer [
+        a foaf:Person ;
+        foaf:name "tomrasq" ;
+        foaf:mbox <mailto:tomrasq@grumpydog.dev> ;
+        foaf:homepage <https://grumpydog.dev>
+    ] ;
+    rdfs:comment "Stereo-linked true-peak brickwall limiter with 4x oversampling and 2 ms lookahead. Auto Level maximizes loudness up to the ceiling; Drive trades transparency for extra loudness." ;
+    lv2:reportsLatency true ;
+
+    lv2:port [
+        a lv2:AudioPort , lv2:InputPort ;
+        lv2:index 0 ;
+        lv2:symbol "in_l" ;
+        lv2:name "Left In"
+    ] , [
+        a lv2:AudioPort , lv2:OutputPort ;
+        lv2:index 1 ;
+        lv2:symbol "out_l" ;
+        lv2:name "Left Out"
+    ] , [
+        a lv2:ControlPort , lv2:InputPort ;
+        lv2:index 2 ;
+        lv2:symbol "ceiling" ;
+        lv2:name "Ceiling" ;
+        lv2:default -0.3 ;
+        lv2:minimum -12.0 ;
+        lv2:maximum 0.0 ;
+        units:unit units:db ;
+        nw:widget nw:knob ;
+        nw:page "Main" ;
+        nw:group "Limiter" ;
+        nw:order 0 ;
+        nw:unit "dBTP"
+    ] , [
+        a lv2:ControlPort , lv2:InputPort ;
+        lv2:index 3 ;
+        lv2:symbol "drive" ;
+        lv2:name "Drive" ;
+        lv2:default 0.0 ;
+        lv2:minimum -12.0 ;
+        lv2:maximum 18.0 ;
+        units:unit units:db ;
+        nw:widget nw:knob ;
+        nw:page "Main" ;
+        nw:group "Limiter" ;
+        nw:order 1 ;
+        nw:unit "dB"
+    ] , [
+        a lv2:ControlPort , lv2:InputPort ;
+        lv2:index 4 ;
+        lv2:symbol "release" ;
+        lv2:name "Release" ;
+        lv2:default 100.0 ;
+        lv2:minimum 10.0 ;
+        lv2:maximum 500.0 ;
+        units:unit units:ms ;
+        nw:widget nw:knob ;
+        nw:page "Main" ;
+        nw:group "Limiter" ;
+        nw:order 2 ;
+        nw:unit "ms"
+    ] , [
+        a lv2:ControlPort , lv2:InputPort ;
+        lv2:index 5 ;
+        lv2:symbol "auto_level" ;
+        lv2:name "Auto Level" ;
+        lv2:default 1 ;
+        lv2:minimum 0 ;
+        lv2:maximum 1 ;
+        lv2:portProperty lv2:toggled ;
+        nw:widget nw:toggle ;
+        nw:page "Main" ;
+        nw:group "Limiter" ;
+        nw:order 3
+    ] , [
+        a lv2:AudioPort , lv2:InputPort ;
+        lv2:index 6 ;
+        lv2:symbol "in_r" ;
+        lv2:name "Right In"
+    ] , [
+        a lv2:AudioPort , lv2:OutputPort ;
+        lv2:index 7 ;
+        lv2:symbol "out_r" ;
+        lv2:name "Right Out"
+    ] , [
+        a lv2:ControlPort , lv2:OutputPort ;
+        lv2:index 8 ;
+        lv2:symbol "latency" ;
+        lv2:name "Latency" ;
+        lv2:designation lv2:latency ;
+        lv2:portProperty lv2:notOnGUI ;
+        nw:hidden true
+    ] .
