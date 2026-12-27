@@ -107,21 +107,17 @@ A true-stereo algorithmic plate reverb based on Jon Dattorro's 1997 figure-eight
 
 **Controls:** **Decay Time (s)**, **High Damp (Hz)**, **Room Size**, **Pre-delay (ms)**, **Wet Amount**, **Dry Amount**, **Diffusion**, **Low Cut (Hz)**, and **High Cut (Hz)**.
 
-### 9. Polysynth (legacy)
-
-The original 16-voice polysynth with dual oscillators, ADSR amp and filter envelopes, LFO, portamento, unison and velocity modulation. Superseded by the Neowave Poly Synth; the source file is currently commented out, so only the prebuilt bundle is usable.
-
-### 10. SoundFont
+### 9. SoundFont
 
 A simple SF2/SF3 instrument. MIDI in, stereo out, one Gain control, and a file picker for the SoundFont. The path is saved with the project.
 
 FluidSynth is loaded at runtime, so no dev headers are needed to build. Install the FluidSynth shared library to use the plugin; without it, the plugin stays silent and logs a message.
 
-### 11. Tremolo
+### 10. Tremolo
 
 A classic volume modulation effect. It varies the amplitude of the signal over time using an LFO, creating a rhythmic "pulsing" or "stuttering" sound ranging from subtle vintage vibes to modern chopped effects.
 
-### 12. Tubeamp
+### 11. Tubeamp
 
 A light "hot tube" studio saturator for warming guitar, keys and mixes without heavy distortion. Uses a small asymmetric tanh lookup table plus DC blocking and a gentle output roll-off; no impulse responses, oversampling, or per-sample division.
 
@@ -130,6 +126,6 @@ A light "hot tube" studio saturator for warming guitar, keys and mixes without h
 - **Volume** — output level, with makeup gain so the stage still behaves like a hot amplifier.
 - **Warmth** — tube-style glue: gentle level-dependent compression, even harmonics, and a little HF softening. Default 0.5.
 
-### 13. Tubescreamer
+### 12. Tubescreamer
 
 A digital recreation of the legendary mid-boost overdrive pedal. It features a characteristic "hump" in the frequency response and symmetrical soft-clipping, providing a creamy, sustained drive that cuts through any mix.
